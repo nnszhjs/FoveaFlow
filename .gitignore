@@ -1,0 +1,4 @@
+data/
+MPI-Sintel-complete.zip
+.venv/
+__pycache__/
