@@ -7,17 +7,19 @@ DATA_ACQUISITION = {
     'data_path': './data/Sintel/training',
     'gaze_mode': 'random',  # 'random', 'fixed', 'trajectory'
     'gaze_trajectory_file': None,  # 如果使用trajectory模式，指定文件路径
-    'roi_radius': 0.15,  # ROI区域半径（归一化）
-    'mid_radius': 0.4,   # 中间区域半径（归一化）
+    'roi_radius': 0.1,  # ROI区域半径（归一化）
+    'mid_radius': 0.2,   # 中间区域半径（归一化）
     'roi_scale': 1.0,    # ROI区域分辨率缩放
-    'mid_scale': 0.5,    # 中间区域分辨率缩放
-    'edge_scale': 0.25,  # 边缘区域分辨率缩放
+    'mid_scale': 0.8,    # 中间区域分辨率缩放
+    'edge_scale': 0.5,  # 边缘区域分辨率缩放
     'boundary_smooth': True,  # 是否使用边界平滑
 }
 
 # 传输流配置
 TRANSMISSION = {
     'bandwidth_mbps': 10,  # 带宽（Mbps）
+    'fps': 10,  # 发送帧率（用于带宽计算）
+    'codec': 'h264',  # 'h264' 或 'jpeg'
     'compression_quality_roi': 95,  # ROI区域压缩质量
     'compression_quality_mid': 80,  # 中间区域压缩质量
     'compression_quality_edge': 60,  # 边缘区域压缩质量

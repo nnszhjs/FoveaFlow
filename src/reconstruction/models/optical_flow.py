@@ -5,6 +5,7 @@
 
 import torch
 import numpy as np
+import cv2
 from typing import Optional, Tuple
 
 
@@ -28,10 +29,19 @@ class OpticalFlowModel:
     
     def _load_model(self):
         """加载RAFT模型"""
-        # TODO: 加载RAFT预训练模型
-        # 模型放到self.device
-        # self.model.eval()
-        pass
+        try:
+            from raft import RAFT
+            model = RAFT()
+            state = torch.load(self.model_path, map_location=self.device)
+            if "state_dict" in state:
+                state = state["state_dict"]
+            model.load_state_dict(state, strict=False)
+            model.to(self.device)
+            model.eval()
+            self.model = model
+        except Exception:
+            # 加载失败则保持None，后续使用OpenCV光流占位
+            self.model = None
     
     def estimate_flow(self, img1: np.ndarray, img2: np.ndarray) -> np.ndarray:
         """
@@ -44,13 +54,24 @@ class OpticalFlowModel:
         Returns:
             光流场 (H, W, 2), float32
         """
-        # TODO: 实现光流估计
-        # 1. 图像归一化
-        # 2. 转换为Tensor
-        # 3. RAFT模型推理
-        # 4. 转换为numpy数组
-        # 5. 返回结果
-        pass
+        if self.model is None:
+            # 回退：OpenCV Farneback（仅供占位）
+            gray1 = cv2.cvtColor(img1, cv2.COLOR_RGB2GRAY)
+            gray2 = cv2.cvtColor(img2, cv2.COLOR_RGB2GRAY)
+            flow = cv2.calcOpticalFlowFarneback(
+                gray1, gray2, None,
+                pyr_scale=0.5, levels=3, winsize=15,
+                iterations=3, poly_n=5, poly_sigma=1.2, flags=0
+            )
+            return flow.astype(np.float32)
+
+        # 归一化并转Tensor
+        im1 = torch.from_numpy(img1.astype(np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(self.device)
+        im2 = torch.from_numpy(img2.astype(np.float32) / 255.0).permute(2, 0, 1).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            flow_low, flow_up = self.model(im1, im2, iters=20, test_mode=True)
+        flow = flow_up[0].permute(1, 2, 0).cpu().numpy()
+        return flow.astype(np.float32)
 
 
 

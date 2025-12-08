@@ -35,11 +35,10 @@ class BandwidthSimulator:
         Returns:
             传输时间（秒）
         """
-        # TODO: 实现传输时间计算
-        # 1. 基础时间 = 数据大小 / 带宽
-        # 2. 添加随机抖动
-        # 3. 返回结果
-        pass
+        base_time = data_size_bytes / (self.bandwidth_bytes_per_sec + 1e-9)
+        # 抖动：在 [1-jitter, 1+jitter] 范围内随机
+        jitter_scale = 1.0 + np.random.uniform(-self.jitter, self.jitter)
+        return max(base_time * jitter_scale, 0.0)
     
     def simulate_packet_loss(self) -> bool:
         """
@@ -48,8 +47,9 @@ class BandwidthSimulator:
         Returns:
             True表示丢包，False表示正常传输
         """
-        # TODO: 根据packet_loss_rate随机决定是否丢包
-        pass
+        if self.packet_loss_rate <= 0:
+            return False
+        return np.random.rand() < self.packet_loss_rate
 
 
 

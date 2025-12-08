@@ -4,6 +4,7 @@
 """
 
 import numpy as np
+import cv2
 from typing import Tuple, Dict
 
 
@@ -43,14 +44,40 @@ class FoveationProcessor:
         Returns:
             多分辨率帧 (H, W, 3), uint8
         """
-        # TODO: 实现注视点渲染逻辑
-        # 1. 计算每个像素到注视点的距离
-        # 2. 根据距离划分区域（ROI、中间、边缘）
-        # 3. 对不同区域应用不同的分辨率缩放
-        # 4. 使用双三次插值上采样低分辨率区域
-        # 5. 边界平滑（如果启用）
-        # 6. 返回结果
-        pass
+        h, w, _ = frame.shape
+        masks = self.get_region_mask(h, w, gaze_x, gaze_y)
+
+        # 预先准备不同分辨率的版本
+        def resize(img, scale):
+            if scale == 1.0:
+                return img
+            new_w, new_h = max(1, int(w * scale)), max(1, int(h * scale))
+            small = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_CUBIC)
+            return cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC)
+
+        roi_img = resize(frame, self.roi_scale)
+        mid_img = resize(frame, self.mid_scale)
+        edge_img = resize(frame, self.edge_scale)
+
+        # 可选平滑：对掩码做高斯模糊，避免硬边界
+        if self.boundary_smooth:
+            masks_blurred = {}
+            for k, m in masks.items():
+                masks_blurred[k] = cv2.GaussianBlur(m.astype(np.float32), (0, 0), sigmaX=3)
+            masks = masks_blurred
+
+        roi_mask = masks["roi"][..., None]
+        mid_mask = masks["mid"][..., None]
+        edge_mask = masks["edge"][..., None]
+
+        # 按掩码融合
+        out = (
+            roi_img.astype(np.float32) * roi_mask +
+            mid_img.astype(np.float32) * mid_mask +
+            edge_img.astype(np.float32) * edge_mask
+        )
+        out = np.clip(out, 0, 255).astype(np.uint8)
+        return out
     
     def get_region_mask(self, height: int, width: int, 
                         gaze_x: float, gaze_y: float) -> Dict[str, np.ndarray]:
@@ -60,8 +87,24 @@ class FoveationProcessor:
         Returns:
             包含'roi', 'mid', 'edge'三个掩码的字典
         """
-        # TODO: 实现区域掩码生成
-        pass
+        # 生成归一化坐标网格
+        xs = np.linspace(0, 1, width, endpoint=False)
+        ys = np.linspace(0, 1, height, endpoint=False)
+        grid_x, grid_y = np.meshgrid(xs, ys)
+
+        dist = np.sqrt((grid_x - gaze_x) ** 2 + (grid_y - gaze_y) ** 2)
+
+        roi_mask = (dist <= self.roi_radius).astype(np.float32)
+        mid_mask = ((dist > self.roi_radius) & (dist <= self.mid_radius)).astype(np.float32)
+        edge_mask = (dist > self.mid_radius).astype(np.float32)
+
+        # 确保掩码总和为1（避免重叠/空洞导致的色偏）
+        total = roi_mask + mid_mask + edge_mask + 1e-6
+        roi_mask /= total
+        mid_mask /= total
+        edge_mask /= total
+
+        return {"roi": roi_mask, "mid": mid_mask, "edge": edge_mask}
 
 
 

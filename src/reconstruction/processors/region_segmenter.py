@@ -33,18 +33,41 @@ class RegionSegmenter:
         Returns:
             包含不同区域和掩码的字典
         """
-        # TODO: 实现区域分割
-        # 1. 计算每个像素到注视点的距离
-        # 2. 根据距离生成掩码（ROI、中间、边缘）
-        # 3. 提取各区域
-        # 4. 返回结果
-        pass
+        h, w, _ = frame.shape
+        masks = self.get_masks(h, w, gaze_x, gaze_y)
+        roi_mask = masks["roi"][..., None]
+        mid_mask = masks["mid"][..., None]
+        edge_mask = masks["edge"][..., None]
+
+        return {
+            "roi": frame,
+            "mid": frame,
+            "edge": frame,
+            "masks": masks,
+            # 掩码后续用于融合/重建，区域实际重建由SR决定
+            "roi_mask": roi_mask,
+            "mid_mask": mid_mask,
+            "edge_mask": edge_mask
+        }
     
     def get_masks(self, height: int, width: int, 
                   gaze_x: float, gaze_y: float) -> Dict[str, np.ndarray]:
         """获取区域掩码"""
-        # TODO: 实现掩码生成
-        pass
+        xs = np.linspace(0, 1, width, endpoint=False)
+        ys = np.linspace(0, 1, height, endpoint=False)
+        grid_x, grid_y = np.meshgrid(xs, ys)
+        dist = np.sqrt((grid_x - gaze_x) ** 2 + (grid_y - gaze_y) ** 2)
+
+        roi_mask = (dist <= self.roi_radius).astype(np.float32)
+        mid_mask = ((dist > self.roi_radius) & (dist <= self.mid_radius)).astype(np.float32)
+        edge_mask = (dist > self.mid_radius).astype(np.float32)
+
+        total = roi_mask + mid_mask + edge_mask + 1e-6
+        roi_mask /= total
+        mid_mask /= total
+        edge_mask /= total
+
+        return {"roi": roi_mask, "mid": mid_mask, "edge": edge_mask}
 
 
 
