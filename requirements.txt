@@ -1,0 +1,21 @@
+# FoveaFlow 项目依赖
+
+# 深度学习框架
+torch
+torchvision
+
+# 图像处理和计算机视觉
+opencv-python
+numpy
+
+# 科学计算和图像处理
+scikit-image
+matplotlib
+
+# 训练和可视化
+tensorboard
+tqdm
+
+# 视频编码（可选，用于H.264编码）
+av
+
