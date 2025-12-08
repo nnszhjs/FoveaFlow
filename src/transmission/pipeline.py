@@ -1,30 +1,30 @@
 """
 传输流主流程
-模拟网络传输过程：压缩编码、带宽限制、数据包传输
+按照蓝图实现区域划分传输和光流数据传输
 """
 
-import json
 import queue
-from typing import Dict, Optional
-from pathlib import Path
+import time
+from typing import Dict, Optional, Set
+import numpy as np
 
 from .processors.image_compressor import ImageCompressor
-from .processors.video_encoder import VideoEncoder
 from .simulators.bandwidth_simulator import BandwidthSimulator
 from .packet.packet_builder import PacketBuilder
+from .processors.region_transmitter import RegionTransmitter
 
 
 class TransmissionPipeline:
-    """传输流管道"""
+    """传输流管道 - 支持区域划分传输和光流传输"""
     
-    def __init__(self, bandwidth_mbps: float = 10,
-                 fps: int = 30,
-                 codec: str = "h264",
-                 bandwidth_log_path: Optional[str] = None,
+    def __init__(self, bandwidth_mbps: float = 10.0,
                  compression_quality_roi: int = 95,
                  compression_quality_mid: int = 80,
                  compression_quality_edge: int = 60,
-                 **kwargs):
+                 fps: float = 30.0,
+                 codec: str = 'jpeg',
+                 bandwidth_log_path: Optional[str] = None,
+                 required_data_types: Optional[Set[str]] = None):
         """
         初始化传输流
         
@@ -33,75 +33,71 @@ class TransmissionPipeline:
             compression_quality_roi: ROI区域压缩质量
             compression_quality_mid: 中间区域压缩质量
             compression_quality_edge: 边缘区域压缩质量
+            fps: 帧率（用于带宽计算）
+            codec: 编码格式 ('jpeg' 或 'h264')
+            bandwidth_log_path: 带宽日志路径（可选）
+            required_data_types: 模型需要的数据类型集合，如 {'roi', 'mid', 'edge', 'flow'}
+                                如果为None，则传输所有数据
         """
         self.bandwidth_mbps = bandwidth_mbps
         self.fps = fps
         self.codec = codec
-        self.bandwidth_log_path = Path(bandwidth_log_path) if bandwidth_log_path else None
-        self.bandwidth_records = []
+        self.bandwidth_log_path = bandwidth_log_path
+        self.required_data_types = required_data_types or {'roi', 'mid', 'edge', 'flow'}
         
         # 初始化组件
         self.compressor = ImageCompressor(
             quality_roi=compression_quality_roi,
             quality_mid=compression_quality_mid,
-            quality_edge=compression_quality_edge
+            quality_edge=compression_quality_edge,
+            use_region_compression=False  # 区域压缩由RegionTransmitter处理
         )
-        self.video_encoder = VideoEncoder(fps=fps, gop=fps)  # 默认1秒一个GOP
-        self.bandwidth_simulator = BandwidthSimulator(bandwidth_mbps, **kwargs)
+        self.bandwidth_simulator = BandwidthSimulator(bandwidth_mbps, fps)
         self.packet_builder = PacketBuilder()
+        self.region_transmitter = RegionTransmitter(
+            compressor=self.compressor,
+            required_data_types=self.required_data_types
+        )
+        
+        self.transmission_log = []
     
-    def compress_frame(self, frame: Dict, metadata: Dict) -> Dict:
+    def compress_frame(self, frame: np.ndarray, metadata: Dict) -> Dict:
         """
-        压缩帧
+        压缩帧（区域划分压缩）
         
         Args:
-            frame: 帧数据 (numpy array)
-            metadata: 元数据
+            frame: 输入帧 (H, W, 3), uint8
+            metadata: 元数据（包含注视点位置、光流等）
             
         Returns:
             包含压缩数据和传输信息的字典
         """
-        if self.codec == "h264" and self.video_encoder.available():
-            compressed = self.video_encoder.encode(frame)
-            # 如果编码失败，回退到JPEG
-            if compressed is None:
-                compressed = self.compressor.compress(frame, metadata)
-                used_codec = "jpeg_fallback"
-            else:
-                used_codec = "h264"
-        else:
-            compressed = self.compressor.compress(frame, metadata)
-            used_codec = "jpeg"
-
-        transmission_time = self.bandwidth_simulator.calculate_transmission_time(len(compressed))
-        lost = self.bandwidth_simulator.simulate_packet_loss()
-
-        # 在 metadata 中写入 codec，便于接收侧解码
-        meta_with_codec = dict(metadata)
-        meta_with_codec["codec"] = used_codec
-        packet = self.packet_builder.build(compressed, meta_with_codec)
-
-        # 记录带宽数据（离线统计）
-        if not lost:
-            bw_inst_mbps = (len(compressed) * 8 * self.fps) / 1e6  # 按30Hz假设瞬时带宽
-            self.bandwidth_records.append({
-                "frame_id": metadata.get("frame_id", -1),
-                "size_bytes": len(compressed),
-                "codec": used_codec,
-                "bw_inst_mbps": bw_inst_mbps,
-                "transmission_time": transmission_time
-            })
-
+        # 使用RegionTransmitter进行区域划分压缩
+        compressed_regions = self.region_transmitter.compress_regions(frame, metadata)
+        
+        # 计算总大小
+        total_size = sum(len(data) for data in compressed_regions.values() if isinstance(data, bytes))
+        
+        # 模拟传输时间
+        transmission_time = self.bandwidth_simulator.calculate_transmission_time(total_size)
+        
+        transmission_info = {
+            'compressed_size': total_size,
+            'transmission_time': transmission_time,
+            'bandwidth_used': (total_size * 8) / (transmission_time * 1e6) if transmission_time > 0 else 0
+        }
+        
+        # 记录日志
+        log_entry = {
+            'frame_id': metadata.get('frame_id', -1),
+            **transmission_info
+        }
+        self.transmission_log.append(log_entry)
+        
         return {
-            "packet": packet,
-            "lost": lost,
-            "info": {
-                "frame_id": metadata.get("frame_id", -1),
-                "compressed_size": len(compressed),
-                "transmission_time": transmission_time,
-                "codec": used_codec
-            },
-            "metadata": meta_with_codec
+            'compressed_regions': compressed_regions,
+            'metadata': metadata,
+            'transmission_info': transmission_info
         }
     
     def run(self, input_queue: queue.Queue, output_queue: queue.Queue):
@@ -115,38 +111,44 @@ class TransmissionPipeline:
         while True:
             item = input_queue.get()
             if item is None:
-                # 写入带宽日志与平均值
-                if self.bandwidth_log_path:
-                    self.bandwidth_log_path.parent.mkdir(parents=True, exist_ok=True)
-                    avg_bw = 0.0
-                    if len(self.bandwidth_records) > 0:
-                        total_bytes = sum(r["size_bytes"] for r in self.bandwidth_records)
-                        total_time = len(self.bandwidth_records) / float(self.fps)
-                        avg_bw = (total_bytes * 8) / total_time / 1e6
-                    summary = {"avg_bw_mbps": avg_bw, "fps": self.fps, "bandwidth_mbps": self.bandwidth_mbps}
-                    with open(self.bandwidth_log_path, "w") as f:
-                        json.dump({"summary": summary, "records": self.bandwidth_records}, f, indent=2)
-
-                # 传递结束标记
+                # 结束标记
                 output_queue.put(None)
                 break
-            frame = item["frame"]
-            metadata = item["metadata"]
-            result = self.compress_frame(frame, metadata)
-            if result["lost"]:
-                # 丢包则跳过
+            
+            frame = item.get('frame')
+            metadata = item.get('metadata', {})
+            flow = item.get('flow')  # 光流数据
+            
+            if frame is None:
                 continue
-            # 携带gt等信息以便重建评估
+            
+            # 将光流添加到元数据中（如果存在）
+            if flow is not None:
+                metadata['has_flow'] = True
+            else:
+                metadata['has_flow'] = False
+            
+            # 压缩帧（区域划分）
+            compressed_data = self.compress_frame(frame, metadata)
+            
+            # 构建数据包（包含区域数据和光流）
+            packet = self.packet_builder.build_regions(
+                compressed_regions=compressed_data['compressed_regions'],
+                flow=flow,
+                metadata=metadata
+            )
+            
+            # 输出到队列
             output_queue.put({
-                "packet": result["packet"],
-                "gt": item.get("gt"),
-                "scene": metadata.get("scene"),
-                "orig_name": metadata.get("orig_name"),
-                "frame_id": metadata.get("frame_id"),
-                "metadata": result.get("metadata"),
-                "info": result.get("info")
+                'packet': packet,
+                'metadata': metadata,
+                'transmission_info': compressed_data['transmission_info'],
+                'gt': item.get('gt')  # 传递GT用于评估
             })
-
-
-
+        
+        # 保存带宽日志
+        if self.bandwidth_log_path:
+            import json
+            with open(self.bandwidth_log_path, 'w') as f:
+                json.dump(self.transmission_log, f, indent=2)
 

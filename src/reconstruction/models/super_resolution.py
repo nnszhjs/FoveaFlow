@@ -6,11 +6,13 @@
 import torch
 import numpy as np
 import cv2
-from typing import Optional
+from typing import Optional, Dict, Any, Tuple
+
+from src.models.base import ReconstructionModel
 
 
-class SuperResolutionModel:
-    """超分辨率模型"""
+class SuperResolutionModel(ReconstructionModel):
+    """超分辨率模型 - 实现ReconstructionModel接口"""
     
     def __init__(self, model_path: str, model_type: str = 'esrgan',
                  use_gpu: bool = True, scale: int = 4):
@@ -61,12 +63,16 @@ class SuperResolutionModel:
             # 如果加载失败，保持None，后续使用双三次作为fallback
             self.model = None
     
-    def upscale(self, lr_image: np.ndarray) -> np.ndarray:
+    def upscale(self, lr_image: np.ndarray,
+                mask: Optional[np.ndarray] = None,
+                **kwargs) -> np.ndarray:
         """
         超分辨率重建
         
         Args:
             lr_image: 低分辨率图像 (H, W, 3), uint8
+            mask: 可选掩码（忽略，保持接口一致性）
+            **kwargs: 其他参数（忽略）
             
         Returns:
             高分辨率图像 (H*scale, W*scale, 3), uint8
@@ -83,6 +89,29 @@ class SuperResolutionModel:
         sr = sr.squeeze(0).permute(1, 2, 0).clamp(0, 1).cpu().numpy()
         sr = (sr * 255.0).round().astype(np.uint8)
         return sr
+    
+    def upscale_region(self, region: np.ndarray,
+                      target_size: Optional[Tuple[int, int]] = None,
+                      **kwargs) -> np.ndarray:
+        """
+        重建区域到目标尺寸
+        
+        Args:
+            region: 区域图像 (H, W, 3), uint8
+            target_size: 目标尺寸 (H, W)，如果为None则使用scale倍数
+            **kwargs: 其他参数（忽略）
+            
+        Returns:
+            重建后的区域图像
+        """
+        # 先超分辨率
+        upscaled = self.upscale(region, **kwargs)
+        
+        # 如果指定了目标尺寸，调整大小
+        if target_size is not None:
+            upscaled = cv2.resize(upscaled, (target_size[1], target_size[0]), interpolation=cv2.INTER_CUBIC)
+        
+        return upscaled
     
     def upscale_batch(self, lr_images: np.ndarray) -> np.ndarray:
         """批量超分辨率重建"""

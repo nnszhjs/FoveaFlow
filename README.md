@@ -25,13 +25,16 @@
 
 ## 📚 文档
 
-- **[完整技术蓝图 (BLUEPRINT.md)](./BLUEPRINT.md)** - 详细的技术架构、算法设计和实现方案
+- **[快速开始 (QUICKSTART.md)](./QUICKSTART.md)** - 5分钟快速上手
+- **[使用指南 (USAGE.md)](./USAGE.md)** - 完整的使用指南，包括训练、推理、评估等
+- **[完整技术蓝图 (BLUEPRINT_V2.md)](./BLUEPRINT_V2.md)** - 详细的技术架构、算法设计和实现方案（三流架构版）
+- **[改动说明 (CHANGES.md)](./CHANGES.md)** - 重构改动说明
+- **[修复说明 (FIXES.md)](./FIXES.md)** - 代码修复总结
 
 ## 🚀 快速开始
 
 ### 环境要求
 
-- **Unity**: 2021.3 LTS 或更高版本
 - **Python**: 3.8+
 - **PyTorch**: 1.12+
 - **CUDA**: 11.6+ (可选，用于 GPU 加速)
@@ -43,18 +46,35 @@
 git clone https://github.com/yourusername/FoveaFlow.git
 cd FoveaFlow
 
-# 安装 Python 依赖
-pip install -r requirements.txt
+# 创建虚拟环境（推荐）
+python -m venv .venv
+source .venv/bin/activate  # Linux/Mac
+# 或 .venv\Scripts\activate  # Windows
 
-# 打开 Unity 项目
-# 在 Unity Hub 中打开 unity/ 目录
+# 安装 Python 依赖
+pip install torch torchvision opencv-python numpy tensorboard tqdm
 ```
+
+### 快速测试（无学习方法）
+
+```bash
+# 使用双三次插值快速测试
+python experiments/run_pipeline.py \
+  --data_path ./data/Sintel/training \
+  --scene alley_1 \
+  --num_frames 10 \
+  --model_type bicubic \
+  --output_dir ./results
+```
+
+**详细使用指南请查看 [USAGE.md](./USAGE.md)**
 
 ## 📁 项目结构
 
 ```
 FoveaFlow/
-├── BLUEPRINT.md          # 完整技术蓝图文档
+├── BLUEPRINT_V2.md      # 完整技术蓝图文档（三流架构版）
+├── CHANGES.md            # 重构改动说明
 ├── README.md             # 项目说明
 ├── requirements.txt      # Python 依赖
 ├── unity/                # Unity 项目
@@ -92,4 +112,4 @@ Project Aether Team
 
 ---
 
-**注意**: 本项目为深度学习课程期末大作业，详细的技术实现方案请参考 [BLUEPRINT.md](./BLUEPRINT.md)
+**注意**: 本项目为深度学习课程期末大作业，详细的技术实现方案请参考 [BLUEPRINT_V2.md](./BLUEPRINT_V2.md)

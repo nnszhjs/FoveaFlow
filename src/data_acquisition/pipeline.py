@@ -16,7 +16,8 @@ from .generators.gaze_generator import GazeGenerator
 class DataAcquisitionPipeline:
     """数据采集流管道"""
     
-    def __init__(self, data_path: str, gaze_mode: str = 'random', scene: Optional[str] = None,
+    def __init__(self, data_path: str, gaze_mode: str = 'random', 
+                 scene: Optional[str] = None, scenes: Optional[list] = None,
                  gaze_seed: Optional[int] = None, **kwargs):
         """
         初始化数据采集流
@@ -24,13 +25,15 @@ class DataAcquisitionPipeline:
         Args:
             data_path: Sintel数据集路径
             gaze_mode: 注视点生成模式 ('random', 'fixed', 'trajectory')
+            scene: 单个场景名（向后兼容）
+            scenes: 多个场景名列表（优先于scene）
             **kwargs: 其他配置参数
         """
         self.data_path = data_path
         self.gaze_mode = gaze_mode
         
         # 初始化组件
-        self.loader = SintelLoader(data_path, scene=scene)
+        self.loader = SintelLoader(data_path, scene=scene, scenes=scenes)
         self.foveation_processor = FoveationProcessor(**kwargs)
         self.gaze_generator = GazeGenerator(mode=gaze_mode, seed=gaze_seed, **kwargs)
         

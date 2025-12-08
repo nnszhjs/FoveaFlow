@@ -38,6 +38,16 @@ RECONSTRUCTION = {
     'batch_size': 4,  # 批处理大小
 }
 
+# 训练配置
+TRAINING = {
+    'batch_size': 4,  # 批大小
+    'learning_rate': 1e-4,  # 学习率
+    'epochs': 50,  # 训练轮数
+    'val_split': 0.2,  # 验证集比例
+    'use_gaze': True,  # 是否使用注视点条件
+    'checkpoint_dir': './checkpoints/baseline',  # 检查点目录
+}
+
 # 系统配置
 SYSTEM = {
     'num_workers': 1,  # 工作线程数

@@ -36,6 +36,9 @@ def main():
                        help='注视点模式：random/fixed/trajectory/saliency/flow')
     parser.add_argument('--gaze_seed_base', type=int, default=42,
                        help='随机模式的基准种子，每个轨道会加上轨道索引')
+    parser.add_argument('--model_type', type=str, default='bicubic',
+                       choices=['bicubic', 'lanczos', 'baseline', 'esrgan'],
+                       help='重建模型类型：bicubic/lanczos/baseline/esrgan')
     
     args = parser.parse_args()
     
@@ -75,16 +78,22 @@ def main():
             transmission_pipeline = TransmissionPipeline(
                 bandwidth_mbps=args.bandwidth,
                 fps=TRANSMISSION.get("fps", 30),
-                codec=TRANSMISSION.get("codec", "h264"),
+                codec=TRANSMISSION.get("codec", "jpeg"),
                 bandwidth_log_path=str(scene_out / "bandwidth_log.json"),
                 compression_quality_roi=TRANSMISSION.get("compression_quality_roi", 95),
                 compression_quality_mid=TRANSMISSION.get("compression_quality_mid", 80),
                 compression_quality_edge=TRANSMISSION.get("compression_quality_edge", 60),
+                required_data_types={'roi', 'mid', 'edge', 'flow'}  # 传输所有区域和光流
             )
+            
+            # 重建流：支持无学习方法和baseline模型
+            # 可以通过model_type参数选择：'bicubic', 'lanczos', 'baseline', 'esrgan'
             reconstruction_pipeline = ReconstructionPipeline(
-                sr_model_path='./checkpoints/esrgan/RRDB_ESRGAN_x4.pth',
+                model_type=args.model_type,
+                sr_model_path='./checkpoints/esrgan/RRDB_ESRGAN_x4.pth' if args.model_type == 'esrgan' else None,
                 flow_model_path='./checkpoints/raft/raft-things.pth',
-                use_gpu=True  # 默认关闭GPU，防止环境无GPU报错
+                use_gpu=True,
+                required_data_types={'roi', 'mid', 'edge', 'flow'}  # 模型需要的数据类型
             )
 
             # 回调：保存重建结果
