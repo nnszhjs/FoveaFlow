@@ -688,7 +688,7 @@ class ReconstructionPipeline:
 
 ```
 FoveaFlow/
-├── BLUEPRINT.md                  # 本文档
+├── BLUEPRINT_V2.md              # 本文档（新蓝图）
 ├── README.md                     # 项目说明
 ├── requirements.txt              # Python依赖
 ├── data/
