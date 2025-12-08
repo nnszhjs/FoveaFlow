@@ -1,1048 +1,862 @@
 # 🛠️ Project Aether: 深度注视点混合流重建系统
-## 完全实战构建指南 | Battle Guide
+## 基于Sintel数据集的三流架构蓝图 | Three-Stream Architecture Blueprint
 
-> **这不是论文，这是从零到一的完整构建手册。每个步骤都有明确的实践要点和技巧。**
+> **基于MPI-Sintel数据集，采用三个逻辑流模拟完整的数据传输与重建流程**
 
 ---
 
 ## 📋 目录
 
-1. [技术栈确定](#1-技术栈确定)
-2. [环境搭建](#2-环境搭建)
-3. [Unity端开发工作流](#3-unity端开发工作流)
-4. [Python深度学习端工作流](#4-python深度学习端工作流)
-5. [数据准备与训练工作流](#5-数据准备与训练工作流)
-6. [系统集成工作流](#6-系统集成工作流)
-7. [调试与优化技巧](#7-调试与优化技巧)
-8. [常见问题与解决方案](#8-常见问题与解决方案)
+1. [系统架构概述](#1-系统架构概述)
+2. [数据采集流（Data Acquisition Stream）](#2-数据采集流data-acquisition-stream)
+3. [传输流（Transmission Stream）](#3-传输流transmission-stream)
+4. [重建流（Reconstruction Stream）](#4-重建流reconstruction-stream)
+5. [三流集成工作流](#5-三流集成工作流)
+6. [数据流与接口定义](#6-数据流与接口定义)
+7. [实现要点与技巧](#7-实现要点与技巧)
+8. [性能优化策略](#8-性能优化策略)
+9. [调试与验证](#9-调试与验证)
 
 ---
 
-## 1. 技术栈确定
+## 1. 系统架构概述
 
-### 1.1 核心技术栈（已确定）
+### 1.1 三流架构设计
 
-**Unity端：**
-- Unity 2021.3 LTS（稳定版本，避免新版本兼容性问题）
-- C# 编程
-- Unity Render Pipeline（URP或Built-in，推荐URP）
-- CommandBuffer（用于多分辨率渲染）
-- RenderTexture（用于分离渲染不同区域）
+本系统采用**三个独立的逻辑流**来模拟完整的注视点渲染与重建流程：
 
-**Python端：**
-- Python 3.8+（不要用3.11+，兼容性问题多）
-- PyTorch 1.12+（稳定，生态好）
-- OpenCV 4.5+（图像处理）
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    数据采集流 (Stream 1)                      │
+│  从Sintel数据集读取 → 应用注视点渲染 → 生成多分辨率帧          │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    传输流 (Stream 2)                          │
+│  压缩编码 → 模拟带宽限制 → 传输数据包                          │
+└──────────────────────┬──────────────────────────────────────┘
+                       │
+                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    重建流 (Stream 3)                          │
+│  接收数据 → 超分辨率重建 → 时域融合 → 输出最终帧               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### 1.2 核心设计理念
+
+- **流式处理**：三个流可以独立运行，通过队列/管道连接
+- **模拟真实场景**：传输流模拟网络带宽限制和压缩损失
+- **模块化设计**：每个流都是独立的模块，便于测试和优化
+- **数据驱动**：使用Sintel数据集，无需Unity实时渲染
+
+### 1.3 技术栈
+
+**数据采集流：**
+- Python + OpenCV（图像处理）
 - NumPy（数值计算）
-- Socket/gRPC（Unity通信）
+- 注视点渲染算法（多分辨率生成）
 
-**深度学习模型：**
-- 超分辨率：ESRGAN或EDSR（选一个，不要都做）
-- 光流估计：RAFT（预训练模型直接用）
-- 视线预测：LSTM（简单有效）
+**传输流：**
+- JPEG/PNG压缩（模拟编码）
+- 队列/管道（模拟网络传输）
+- 带宽限制模拟器
 
-### 1.2 为什么选这些？
-
-**Unity 2021.3 LTS：**
-- 长期支持版本，稳定
-- 文档完善，问题好查
-- 社区资源多
-
-**PyTorch：**
-- 动态图，调试方便
-- 模型部署简单
-- 预训练模型多
-
-**ESRGAN：**
-- 效果最好
-- 有现成的预训练模型
-- 代码开源，好改
-
-**RAFT：**
-- 光流估计SOTA
-- 有官方PyTorch实现
-- 可以直接用预训练模型
-
-**参考文献：**
-- [ESRGAN论文](https://arxiv.org/abs/1809.00219) - 超分辨率模型
-- [RAFT论文](https://arxiv.org/abs/2003.12039) - 光流估计
-- [Unity CommandBuffer文档](https://docs.unity3d.com/ScriptReference/Rendering.CommandBuffer.html)
+**重建流：**
+- PyTorch（深度学习）
+- RAFT（光流估计）
+- ESRGAN/EDSR（超分辨率）
+- 时域融合算法
 
 ---
 
-## 2. 环境搭建
+## 2. 数据采集流（Data Acquisition Stream）
 
-### 2.1 Unity环境搭建
+### 2.1 功能概述
 
-**步骤：**
-1. 下载Unity Hub
-2. 安装Unity 2021.3 LTS
-3. 创建新项目，选择URP模板（Universal Render Pipeline）
-4. 安装必要包：
-   - Render Pipeline Core
-   - Universal RP
+**目标**：从Sintel数据集读取数据，应用注视点渲染，生成多分辨率帧序列
 
-**关键配置：**
-- 项目设置 → Graphics → Scriptable Render Pipeline Settings → 选择URP Asset
-- 如果要用Built-in管线，创建项目时选3D模板
+**输入**：
+- Sintel数据集路径（`./data/Sintel/training/`）
+- 注视点位置序列（可随机生成或从文件读取）
 
-**实践要点：**
-- ✅ 项目路径不要有中文
-- ✅ 一开始就确定用URP还是Built-in，不要中途改
-- ✅ 创建Git仓库，.gitignore用Unity默认的
+**输出**：
+- 多分辨率帧序列（ROI高分辨率 + 背景低分辨率）
+- 元数据（注视点位置、帧序号、场景信息）
 
-### 2.2 Python环境搭建
+### 2.2 核心流程
 
-**步骤：**
+#### 步骤1：数据加载
+- 读取Sintel训练集的`clean`和`final`通道
+- 读取`flow`光流数据（用于后续时域融合）
+- 按场景组织数据，保持帧序列连续性
+
+**要点**：
+- 使用`src/data_acquisition/loaders/sintel_loader.py`加载数据
+- 支持批量加载和单帧加载两种模式
+- 缓存机制：避免重复读取同一帧
+
+#### 步骤2：注视点生成
+- 生成或加载注视点序列
+- 注视点轨迹应平滑，模拟真实视线移动
+
+**要点**：
+- 注视点坐标归一化到[0, 1]
+- 支持固定注视点、随机注视点、轨迹文件三种模式
+- 轨迹平滑：使用高斯滤波避免突变
+
+#### 步骤3：注视点渲染
+- 根据注视点位置，将图像分为三个区域：
+  - **ROI区域**（焦点周围）：100%分辨率
+  - **中间区域**：50%分辨率
+  - **边缘区域**：25%分辨率
+
+**要点**：
+- 使用`src/data_acquisition/processors/foveation_processor.py`实现
+- 区域划分使用距离阈值：0.15（中间区）、0.4（边缘区）
+- 边界平滑：使用高斯模糊避免硬边界
+- 保持原始分辨率输出，低分辨率区域用双三次插值上采样
+
+#### 步骤4：元数据生成
+- 生成每帧的元数据：
+  - 帧序号
+  - 注视点位置（归一化坐标）
+  - 场景名称
+  - 时间戳
+
+**要点**：
+- 元数据格式：JSON或字典
+- 与帧数据同步保存，确保对应关系
+
+### 2.3 输出格式
+
+**帧数据**：
+- 格式：NumPy数组 `(H, W, 3)`，uint8
+- 分辨率：1024x436（Sintel标准分辨率）
+
+**元数据**：
+```python
+{
+    'frame_id': int,
+    'gaze_x': float,  # [0, 1]
+    'gaze_y': float,  # [0, 1]
+    'scene': str,
+    'timestamp': float
+}
+```
+
+### 2.4 实现文件结构
+
+```
+src/data_acquisition/
+├── loaders/
+│   └── sintel_loader.py          # Sintel数据加载器
+├── processors/
+│   └── foveation_processor.py    # 注视点渲染处理器
+├── generators/
+│   └── gaze_generator.py         # 注视点轨迹生成器
+└── pipeline.py                    # 数据采集流主流程
+```
+
+---
+
+## 3. 传输流（Transmission Stream）
+
+### 3.1 功能概述
+
+**目标**：模拟网络传输过程，包括压缩编码、带宽限制、数据包传输
+
+**输入**：
+- 多分辨率帧序列（来自数据采集流）
+- 元数据
+
+**输出**：
+- 压缩后的帧数据（JPEG编码）
+- 传输延迟信息
+- 数据包序列
+
+### 3.2 核心流程
+
+#### 步骤1：图像压缩
+- 将多分辨率帧压缩为JPEG格式
+- 不同区域使用不同质量参数：
+  - ROI区域：质量90-95（高保真）
+  - 中间区域：质量70-80（平衡）
+  - 边缘区域：质量50-60（节省带宽）
+
+**要点**：
+- 使用`src/transmission/processors/image_compressor.py`实现
+- 支持分区域压缩：先分割再压缩，最后合并
+- 或者全图压缩：统一质量参数，简单但不够精细
+
+#### 步骤2：带宽限制模拟
+- 模拟固定带宽下的传输速率
+- 计算每帧的传输时间
+
+**要点**：
+- 使用`src/transmission/simulators/bandwidth_simulator.py`实现
+- 带宽参数：可配置（如10 Mbps、50 Mbps）
+- 传输时间 = 数据大小 / 带宽
+- 添加随机抖动，模拟真实网络波动
+
+#### 步骤3：数据包封装
+- 将压缩后的图像和元数据封装为数据包
+- 添加包头信息：帧序号、时间戳、数据大小
+
+**要点**：
+- 数据包格式：
+  ```
+  [Header: 16 bytes]
+  - frame_id: uint32 (4 bytes)
+  - timestamp: float64 (8 bytes)
+  - data_size: uint32 (4 bytes)
+  [Payload: variable]
+  - image_data: JPEG bytes
+  - metadata: JSON bytes
+  ```
+
+#### 步骤4：队列传输
+- 使用队列模拟网络传输
+- 支持丢包模拟（可选）
+
+**要点**：
+- 使用Python `queue.Queue`实现
+- 生产者：数据采集流
+- 消费者：重建流
+- 队列大小限制：模拟缓冲区溢出
+
+### 3.3 输出格式
+
+**压缩帧数据**：
+- 格式：JPEG字节流
+- 大小：可变（取决于压缩质量）
+
+**传输信息**：
+```python
+{
+    'frame_id': int,
+    'compressed_size': int,  # bytes
+    'transmission_time': float,  # seconds
+    'bandwidth_used': float  # Mbps
+}
+```
+
+### 3.4 实现文件结构
+
+```
+src/transmission/
+├── processors/
+│   └── image_compressor.py       # 图像压缩器
+├── simulators/
+│   └── bandwidth_simulator.py    # 带宽模拟器
+├── packet/
+│   └── packet_builder.py         # 数据包构建器
+└── pipeline.py                    # 传输流主流程
+```
+
+---
+
+## 4. 重建流（Reconstruction Stream）
+
+### 4.1 功能概述
+
+**目标**：接收压缩帧，进行超分辨率重建和时域融合，输出高质量重建帧
+
+**输入**：
+- 压缩后的帧数据（来自传输流）
+- 历史帧缓存（用于时域融合）
+
+**输出**：
+- 重建后的高分辨率帧
+- 质量评估指标（PSNR、SSIM）
+
+### 4.2 核心流程
+
+#### 步骤1：数据接收与解码
+- 从传输流队列接收数据包
+- 解析包头，提取图像和元数据
+- JPEG解码为NumPy数组
+
+**要点**：
+- 使用`src/reconstruction/processors/data_receiver.py`实现
+- 错误处理：数据损坏、丢包
+- 超时处理：避免阻塞
+
+#### 步骤2：区域分割
+- 根据元数据中的注视点位置，分割不同区域
+- 识别需要重建的低分辨率区域
+
+**要点**：
+- ROI区域：直接使用，无需重建
+- 中间/边缘区域：需要超分辨率重建
+- 使用掩码标记不同区域
+
+#### 步骤3：超分辨率重建
+- 对低分辨率区域使用ESRGAN/EDSR进行重建
+- 批处理：一次处理多个区域块
+
+**要点**：
+- 使用`src/reconstruction/models/super_resolution.py`封装模型
+- 输入归一化：像素值[0, 255] → [0, 1]
+- 输出反归一化：[0, 1] → [0, 255]
+- GPU加速：使用CUDA（如果可用）
+
+#### 步骤4：时域重投影
+- 使用RAFT估计当前帧与前一帧的光流
+- 将前一帧重投影到当前帧
+- 融合重投影帧和当前帧
+
+**要点**：
+- 使用`src/reconstruction/models/optical_flow.py`封装RAFT
+- 光流估计：只在需要时计算（如每N帧）
+- 重投影权重：根据重投影误差动态调整
+- 历史帧缓存：只保留最近5帧
+
+#### 步骤5：区域融合
+- 将ROI区域、重建区域、时域增强区域融合
+- 边界平滑：使用高斯模糊
+
+**要点**：
+- 融合策略：
+  - ROI区域：直接使用（权重1.0）
+  - 重建区域：超分辨率结果 + 时域信息（权重0.7 + 0.3）
+  - 边缘区域：主要使用时域信息（权重0.5 + 0.5）
+- 颜色空间：在YUV空间融合，保持颜色一致性
+
+#### 步骤6：质量评估
+- 计算PSNR和SSIM（如果有Ground Truth）
+- 记录评估结果
+
+**要点**：
+- 使用`src/reconstruction/utils/metrics.py`计算指标
+- 只评估重建区域，不评估ROI区域
+- 保存评估结果到文件
+
+### 4.3 输出格式
+
+**重建帧**：
+- 格式：NumPy数组 `(H, W, 3)`，uint8
+- 分辨率：1024x436（与输入相同）
+
+**评估结果**：
+```python
+{
+    'frame_id': int,
+    'psnr': float,
+    'ssim': float,
+    'reconstruction_time': float  # seconds
+}
+```
+
+### 4.4 实现文件结构
+
+```
+src/reconstruction/
+├── processors/
+│   ├── data_receiver.py          # 数据接收器
+│   └── region_segmenter.py       # 区域分割器
+├── models/
+│   ├── super_resolution.py       # 超分辨率模型封装
+│   └── optical_flow.py           # 光流模型封装
+├── fusion/
+│   └── temporal_fusion.py        # 时域融合算法
+├── utils/
+│   └── metrics.py                # 质量评估指标
+└── pipeline.py                    # 重建流主流程
+```
+
+---
+
+## 5. 三流集成工作流
+
+### 5.1 整体流程
+
+```
+1. 初始化阶段
+   ├── 加载Sintel数据集
+   ├── 初始化三个流的处理器
+   ├── 创建队列连接（采集流 → 传输流 → 重建流）
+   └── 加载预训练模型（ESRGAN、RAFT）
+
+2. 运行阶段（循环处理每一帧）
+   ├── 数据采集流：读取帧 → 注视点渲染 → 输出到队列1
+   ├── 传输流：从队列1接收 → 压缩 → 传输模拟 → 输出到队列2
+   └── 重建流：从队列2接收 → 解码 → 重建 → 融合 → 输出结果
+
+3. 评估阶段
+   ├── 计算质量指标（PSNR、SSIM）
+   ├── 保存重建结果
+   └── 生成评估报告
+```
+
+### 5.2 同步机制
+
+**问题**：三个流运行速度不同，需要同步
+
+**解决方案**：
+- **队列缓冲**：使用有界队列，自动阻塞
+- **帧序号**：每帧都有唯一ID，确保顺序
+- **超时机制**：避免无限等待
+
+### 5.3 错误处理
+
+- **数据采集流错误**：跳过该帧，记录日志
+- **传输流错误**：重传机制（可选）或跳过
+- **重建流错误**：使用前一帧或双三次插值fallback
+
+### 5.4 性能监控
+
+- **帧率**：每个流的处理速度（fps）
+- **延迟**：端到端延迟（采集 → 重建）
+- **内存使用**：各流的内存占用
+- **GPU使用**：重建流的GPU利用率
+
+---
+
+## 6. 数据流与接口定义
+
+### 6.1 数据流格式
+
+**采集流输出 → 传输流输入**：
+```python
+{
+    'frame': np.ndarray,      # (H, W, 3), uint8
+    'metadata': {
+        'frame_id': int,
+        'gaze_x': float,
+        'gaze_y': float,
+        'scene': str,
+        'timestamp': float
+    }
+}
+```
+
+**传输流输出 → 重建流输入**：
+```python
+{
+    'compressed_data': bytes,  # JPEG字节流
+    'metadata': dict,          # 同上
+    'transmission_info': {
+        'compressed_size': int,
+        'transmission_time': float
+    }
+}
+```
+
+**重建流输出**：
+```python
+{
+    'reconstructed_frame': np.ndarray,  # (H, W, 3), uint8
+    'metrics': {
+        'psnr': float,
+        'ssim': float
+    },
+    'frame_id': int
+}
+```
+
+### 6.2 接口定义
+
+**数据采集流接口**：
+```python
+class DataAcquisitionPipeline:
+    def __init__(self, data_path, gaze_mode='random'):
+        """初始化数据采集流"""
+        pass
+    
+    def process_frame(self, frame_id) -> dict:
+        """处理单帧，返回帧数据和元数据"""
+        pass
+    
+    def run(self, output_queue, num_frames=None):
+        """运行采集流，输出到队列"""
+        pass
+```
+
+**传输流接口**：
+```python
+class TransmissionPipeline:
+    def __init__(self, bandwidth_mbps=10, compression_quality=80):
+        """初始化传输流"""
+        pass
+    
+    def compress_frame(self, frame, metadata) -> dict:
+        """压缩帧，返回压缩数据和传输信息"""
+        pass
+    
+    def run(self, input_queue, output_queue):
+        """运行传输流，从输入队列读取，输出到输出队列"""
+        pass
+```
+
+**重建流接口**：
+```python
+class ReconstructionPipeline:
+    def __init__(self, sr_model_path, flow_model_path):
+        """初始化重建流"""
+        pass
+    
+    def reconstruct_frame(self, compressed_data, metadata) -> dict:
+        """重建单帧，返回重建结果和评估指标"""
+        pass
+    
+    def run(self, input_queue, output_callback=None):
+        """运行重建流，从输入队列读取，通过回调输出结果"""
+        pass
+```
+
+---
+
+## 7. 实现要点与技巧
+
+### 7.1 数据采集流要点
+
+**Sintel数据加载**：
+- 使用现有的`sintel_io.py`读取flow和depth
+- 按场景组织，保持帧序列连续性
+- 缓存机制：避免重复读取
+
+**注视点渲染**：
+- 区域划分使用欧氏距离
+- 边界平滑：使用高斯模糊或线性插值
+- 性能优化：使用NumPy向量化操作
+
+**内存管理**：
+- 及时释放不需要的帧数据
+- 使用生成器模式，避免一次性加载所有帧
+
+### 7.2 传输流要点
+
+**压缩策略**：
+- ROI区域高质量，边缘区域低质量
+- 或者全图统一质量，简单但不够精细
+- JPEG质量参数：50-95范围
+
+**带宽模拟**：
+- 传输时间 = 数据大小 / 带宽
+- 添加随机抖动（±10%）
+- 支持可变带宽模拟
+
+**队列管理**：
+- 使用有界队列，避免内存溢出
+- 队列满时阻塞生产者
+- 队列空时阻塞消费者
+
+### 7.3 重建流要点
+
+**模型加载**：
+- 预加载模型，避免每次重新加载
+- 模型放到GPU（如果可用）
+- 使用`torch.no_grad()`节省内存
+
+**超分辨率重建**：
+- 只对低分辨率区域重建，不要全图
+- 批处理：一次处理多个区域块
+- 输入归一化：确保像素值在[0, 1]
+
+**时域融合**：
+- RAFT光流估计：只在需要时计算
+- 历史帧缓存：只保留最近5帧
+- 重投影误差：用于调整融合权重
+
+**性能优化**：
+- 异步处理：接收和处理分离
+- GPU加速：使用CUDA
+- 模型量化：INT8量化加速（可选）
+
+### 7.4 集成要点
+
+**多进程/多线程**：
+- 三个流可以运行在不同线程/进程
+- 使用队列进行线程间通信
+- 注意GIL限制：CPU密集型任务用多进程
+
+**错误处理**：
+- 每个流都有独立的错误处理
+- 全局异常捕获：避免整个系统崩溃
+- 日志记录：方便调试
+
+**性能监控**：
+- 使用`time.time()`测量处理时间
+- 使用`psutil`监控内存和CPU
+- 使用`nvidia-smi`监控GPU（如果可用）
+
+---
+
+## 8. 性能优化策略
+
+### 8.1 数据采集流优化
+
+- **缓存机制**：缓存已读取的帧，避免重复I/O
+- **批量加载**：一次加载多帧，减少文件操作
+- **向量化操作**：使用NumPy向量化，避免Python循环
+
+### 8.2 传输流优化
+
+- **异步压缩**：使用线程池并行压缩多帧
+- **压缩参数调优**：根据区域重要性调整质量
+- **队列大小**：合理设置队列大小，平衡内存和延迟
+
+### 8.3 重建流优化
+
+- **模型优化**：
+  - 使用更轻量的模型（EDSR代替ESRGAN）
+  - 模型量化（INT8）
+  - TensorRT加速（可选）
+  
+- **批处理**：
+  - 一次处理多个区域块
+  - 减少GPU内存传输次数
+  
+- **缓存机制**：
+  - 缓存历史帧，避免重复计算
+  - 缓存光流结果，中间帧复用
+
+### 8.4 系统级优化
+
+- **多进程并行**：三个流运行在不同进程
+- **GPU利用率**：确保GPU充分利用，避免空闲
+- **内存管理**：及时释放不需要的数据
+- **I/O优化**：使用SSD存储，减少读取延迟
+
+---
+
+## 9. 调试与验证
+
+### 9.1 单元测试
+
+**数据采集流测试**：
+- 测试Sintel数据加载是否正确
+- 测试注视点渲染区域划分是否正确
+- 测试元数据生成是否完整
+
+**传输流测试**：
+- 测试压缩质量是否合理
+- 测试带宽模拟是否准确
+- 测试数据包封装/解析是否正确
+
+**重建流测试**：
+- 测试模型加载是否成功
+- 测试超分辨率重建是否正常
+- 测试时域融合是否正确
+
+### 9.2 集成测试
+
+- **端到端测试**：三个流串联运行，验证完整流程
+- **性能测试**：测量帧率、延迟、内存使用
+- **质量测试**：计算PSNR、SSIM，验证重建质量
+
+### 9.3 可视化调试
+
+**中间结果可视化**：
+- 可视化注视点位置和区域划分
+- 可视化压缩前后的图像
+- 可视化重建前后的对比
+- 可视化光流场
+
+**性能可视化**：
+- 绘制帧率曲线
+- 绘制延迟分布
+- 绘制内存使用曲线
+
+### 9.4 验证检查清单
+
+**功能验证**：
+- [ ] 数据采集流能正确读取Sintel数据
+- [ ] 注视点渲染能正确生成多分辨率帧
+- [ ] 传输流能正确压缩和模拟传输
+- [ ] 重建流能正确重建和融合
+- [ ] 端到端流程能完整运行
+
+**性能验证**：
+- [ ] 帧率 > 10 fps（至少）
+- [ ] 端到端延迟 < 500ms
+- [ ] 内存使用 < 8GB
+- [ ] GPU利用率 > 50%（如果有GPU）
+
+**质量验证**：
+- [ ] PSNR > 25 dB（重建区域）
+- [ ] SSIM > 0.80（重建区域）
+- [ ] 视觉质量可接受（主观评估）
+
+---
+
+## 10. 项目结构
+
+### 10.1 目录结构
+
+```
+FoveaFlow/
+├── BLUEPRINT.md                  # 本文档
+├── README.md                     # 项目说明
+├── requirements.txt              # Python依赖
+├── data/
+│   └── Sintel/                   # Sintel数据集
+│       ├── training/
+│       └── test/
+├── src/                          # 源代码（新建）
+│   ├── data_acquisition/         # 数据采集流
+│   │   ├── loaders/
+│   │   │   └── sintel_loader.py
+│   │   ├── processors/
+│   │   │   └── foveation_processor.py
+│   │   ├── generators/
+│   │   │   └── gaze_generator.py
+│   │   └── pipeline.py
+│   ├── transmission/             # 传输流
+│   │   ├── processors/
+│   │   │   └── image_compressor.py
+│   │   ├── simulators/
+│   │   │   └── bandwidth_simulator.py
+│   │   ├── packet/
+│   │   │   └── packet_builder.py
+│   │   └── pipeline.py
+│   ├── reconstruction/           # 重建流
+│   │   ├── processors/
+│   │   │   ├── data_receiver.py
+│   │   │   └── region_segmenter.py
+│   │   ├── models/
+│   │   │   ├── super_resolution.py
+│   │   │   └── optical_flow.py
+│   │   ├── fusion/
+│   │   │   └── temporal_fusion.py
+│   │   ├── utils/
+│   │   │   └── metrics.py
+│   │   └── pipeline.py
+│   └── utils/                    # 共享工具
+│       ├── visualization.py
+│       └── config.py
+├── checkpoints/                   # 模型检查点
+│   ├── esrgan/
+│   └── raft/
+├── experiments/                  # 实验脚本
+│   ├── run_pipeline.py           # 运行完整流程
+│   └── evaluate.py               # 评估脚本
+└── results/                      # 结果输出
+    ├── reconstructed/
+    └── metrics/
+```
+
+### 10.2 配置文件
+
+创建`src/utils/config.py`统一管理配置：
+
+```python
+# 数据采集流配置
+DATA_ACQUISITION = {
+    'data_path': './data/Sintel/training',
+    'gaze_mode': 'random',  # 'random', 'fixed', 'trajectory'
+    'roi_radius': 0.15,
+    'mid_radius': 0.4,
+    'roi_scale': 1.0,
+    'mid_scale': 0.5,
+    'edge_scale': 0.25
+}
+
+# 传输流配置
+TRANSMISSION = {
+    'bandwidth_mbps': 10,
+    'compression_quality_roi': 95,
+    'compression_quality_mid': 80,
+    'compression_quality_edge': 60,
+    'queue_size': 10
+}
+
+# 重建流配置
+RECONSTRUCTION = {
+    'sr_model_path': './checkpoints/esrgan/RRDB_ESRGAN_x4.pth',
+    'flow_model_path': './checkpoints/raft/raft-things.pth',
+    'cache_size': 5,
+    'fusion_alpha': 0.7
+}
+```
+
+---
+
+## 11. 快速开始
+
+### 11.1 环境准备
+
 ```bash
-# 创建虚拟环境（必须，避免依赖冲突）
+# 创建虚拟环境
 conda create -n foveaflow python=3.8
 conda activate foveaflow
 
-# 安装PyTorch（根据你的CUDA版本）
-# CUDA 11.6
-pip install torch==1.12.0+cu116 torchvision==0.13.0+cu116 -f https://download.pytorch.org/whl/torch_stable.html
-
-# 或者CPU版本（如果没GPU）
-pip install torch==1.12.0 torchvision==0.13.0
-
-# 安装其他依赖
-pip install opencv-python numpy pillow tqdm tensorboard
-```
-
-**实践要点：**
-- ✅ 必须用虚拟环境，不要全局安装
-- ✅ 先确定有没有GPU，再选PyTorch版本
-- ✅ 测试安装：`python -c "import torch; print(torch.cuda.is_available())"`
-
-**参考文献：**
-- [PyTorch安装指南](https://pytorch.org/get-started/locally/)
-- [Conda使用指南](https://docs.conda.io/)
-
----
-
-## 3. Unity端开发工作流
-
-### 3.1 第一步：场景搭建
-
-**目标：** 创建一个可以渲染的测试场景
-
-**步骤：**
-1. 创建基础场景：3D Object → Plane（地面）
-2. 添加一些物体：Cube, Sphere（测试用）
-3. 添加光源：Directional Light
-4. 确保Main Camera能看到场景
-
-**实践要点：**
-- ✅ 场景不要太复杂，先能跑起来
-- ✅ Main Camera位置：Position (0, 1, -10)，看原点
-- ✅ 保存场景为 `TestScene.unity`
-
-### 3.2 第二步：鼠标焦点检测
-
-**目标：** 获取鼠标位置，转换为屏幕坐标
-
-**创建脚本：`FocusTracker.cs`**
-
-**核心逻辑：**
-```csharp
-// 获取鼠标位置（屏幕坐标，左下角为原点）
-Vector2 mousePos = Input.mousePosition;
-
-// 转换为视口坐标（0-1范围）
-Vector2 viewportPos = Camera.main.ScreenToViewportPoint(mousePos);
-
-// 焦点位置（归一化到0-1）
-float focusX = viewportPos.x;
-float focusY = viewportPos.y;
-```
-
-**实践要点：**
-- ✅ 每帧更新，放在Update()里
-- ✅ 归一化到0-1，方便传给Python
-- ✅ 添加调试：`Debug.Log($"Focus: ({focusX}, {focusY})")`
-
-**关键技巧：**
-- 鼠标位置是屏幕坐标，需要转换
-- 视口坐标才是0-1范围
-- Y轴Unity是向上的，注意和图像坐标系的区别
-
-**参考文献：**
-- [Unity Input.mousePosition](https://docs.unity3d.com/ScriptReference/Input-mousePosition.html)
-- [Camera.ScreenToViewportPoint](https://docs.unity3d.com/ScriptReference/Camera.ScreenToViewportPoint.html)
-
-### 3.3 第三步：多分辨率渲染
-
-**目标：** 根据焦点位置，渲染不同分辨率的区域
-
-**这是最核心的部分，分几个子步骤：**
-
-#### 3.3.1 创建分辨率映射函数
-
-**创建脚本：`FoveatedRenderer.cs`**
-
-**核心思路：**
-1. 定义三个区域：焦点区（100%分辨率）、中间区（50%）、边缘区（25%）
-2. 根据像素到焦点的距离，决定分辨率
-3. 分别渲染这三个区域
-
-**分辨率映射逻辑：**
-```csharp
-// 计算像素到焦点的距离（归一化坐标）
-float distance = Vector2.Distance(pixelPos, focusPos);
-
-// 分辨率缩放因子
-float scale = 1.0f;  // 默认高分辨率
-if (distance > 0.4f) {
-    scale = 0.25f;  // 边缘：25%
-} else if (distance > 0.15f) {
-    scale = 0.5f;   // 中间：50%
-}
-// 否则就是1.0（焦点区：100%）
-```
-
-**实践要点：**
-- ✅ 先写死焦点位置测试，再改成动态
-- ✅ 距离阈值可以调：0.15和0.4是经验值
-- ✅ 用平滑过渡函数，避免硬边界
-
-#### 3.3.2 使用CommandBuffer实现多分辨率渲染
-
-**核心步骤：**
-
-1. **创建多个RenderTexture：**
-```csharp
-// 高分辨率RT（焦点区）
-RenderTexture rtHigh = new RenderTexture(width, height, 24);
-
-// 中分辨率RT（中间区）
-RenderTexture rtMid = new RenderTexture(width/2, height/2, 24);
-
-// 低分辨率RT（边缘区）
-RenderTexture rtLow = new RenderTexture(width/4, height/4, 24);
-```
-
-2. **使用CommandBuffer分别渲染：**
-```csharp
-CommandBuffer cmd = new CommandBuffer();
-
-// 渲染高分辨率区域
-cmd.SetRenderTarget(rtHigh);
-cmd.DrawMesh(quadMesh, Matrix4x4.identity, material);
-
-// 执行命令
-Graphics.ExecuteCommandBuffer(cmd);
-```
-
-3. **合并渲染结果：**
-```csharp
-// 将三个RT合并到一个最终RT
-// 使用Shader根据焦点位置混合
-```
-
-**实践要点：**
-- ✅ CommandBuffer是Unity多分辨率渲染的关键
-- ✅ 先实现单分辨率，再扩展多分辨率
-- ✅ RenderTexture用完要Release()，避免内存泄漏
-- ✅ 用Shader合并比CPU合并快得多
-
-**关键技巧：**
-- CommandBuffer可以提前录制，减少DrawCall
-- 不同分辨率用不同大小的RenderTexture
-- 合并用Compute Shader或Graphics.Blit
-
-**参考文献：**
-- [Unity CommandBuffer完整指南](https://docs.unity3d.com/Manual/GraphicsCommandBuffers.html)
-- [RenderTexture使用](https://docs.unity3d.com/ScriptReference/RenderTexture.html)
-- [多分辨率渲染示例](https://github.com/Unity-Technologies/PostProcessing/wiki)
-
-### 3.4 第四步：帧数据提取与发送
-
-**目标：** 将渲染的帧发送给Python端
-
-**创建脚本：`StreamClient.cs`**
-
-**核心步骤：**
-
-1. **将RenderTexture转为Texture2D：**
-```csharp
-// 从RenderTexture读取像素
-RenderTexture.active = rt;
-Texture2D tex = new Texture2D(width, height, TextureFormat.RGB24, false);
-tex.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-tex.Apply();
-RenderTexture.active = null;
-```
-
-2. **编码为字节数组：**
-```csharp
-// 使用JPEG压缩（减少传输量）
-byte[] imageData = tex.EncodeToJPG(quality);
-```
-
-3. **通过Socket发送：**
-```csharp
-// 创建Socket连接
-Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-socket.Connect("localhost", 8888);
-
-// 发送数据
-socket.Send(imageData);
-```
-
-**实践要点：**
-- ✅ 不要每帧都发送，限制帧率（如30fps）
-- ✅ 使用异步发送，避免阻塞主线程
-- ✅ 添加数据包头：帧序号、焦点位置、时间戳
-- ✅ 错误处理：连接失败、发送失败
-
-**关键技巧：**
-- JPEG质量设70-80，平衡质量和大小
-- 使用队列缓冲，避免丢帧
-- 添加心跳包，检测连接状态
-
-**参考文献：**
-- [Unity Socket通信](https://docs.microsoft.com/en-us/dotnet/api/system.net.sockets.socket)
-- [Texture2D.EncodeToJPG](https://docs.unity3d.com/ScriptReference/Texture2D.EncodeToJPG.html)
-
----
-
-## 4. Python深度学习端工作流
-
-### 4.1 第一步：接收Unity数据
-
-**目标：** 建立Socket服务器，接收Unity发送的帧
-
-**创建文件：`server.py`**
-
-**核心步骤：**
-
-1. **创建Socket服务器：**
-```python
-import socket
-import struct
-import numpy as np
-import cv2
-
-# 创建Socket
-server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-server_socket.bind(('localhost', 8888))
-server_socket.listen(1)
-print("等待Unity连接...")
-
-conn, addr = server_socket.accept()
-print(f"Unity已连接: {addr}")
-```
-
-2. **接收数据：**
-```python
-# 接收数据长度（4字节）
-length_data = conn.recv(4)
-data_length = struct.unpack('>I', length_data)[0]
-
-# 接收实际数据
-image_data = b''
-while len(image_data) < data_length:
-    chunk = conn.recv(data_length - len(image_data))
-    image_data += chunk
-
-# 解码图像
-image = cv2.imdecode(np.frombuffer(image_data, np.uint8), cv2.IMREAD_COLOR)
-```
-
-**实践要点：**
-- ✅ 使用固定长度包头，避免粘包
-- ✅ 添加超时处理，避免阻塞
-- ✅ 使用线程处理，主线程继续接收
-- ✅ 错误处理：连接断开、数据损坏
-
-**关键技巧：**
-- Socket接收可能不完整，需要循环接收
-- 使用struct打包/解包，处理二进制数据
-- 添加日志，方便调试
-
-### 4.2 第二步：时域重投影实现
-
-**目标：** 使用RAFT估计光流，重投影历史帧
-
-**核心工作流：**
-
-1. **安装RAFT：**
-```bash
-# 克隆RAFT仓库
-git clone https://github.com/princeton-vl/RAFT.git
-cd RAFT
+# 安装依赖
 pip install -r requirements.txt
 
 # 下载预训练模型
-# 放到项目目录
+# ESRGAN: 放到 checkpoints/esrgan/
+# RAFT: 放到 checkpoints/raft/
 ```
 
-2. **使用RAFT估计光流：**
-```python
-import torch
-from raft import RAFT
+### 11.2 运行流程
 
-# 加载预训练模型
-model = RAFT()
-model.load_state_dict(torch.load('raft-things.pth'))
-model.eval()
-
-# 估计光流
-flow = model(img1, img2)
-```
-
-3. **重投影历史帧：**
-```python
-# 使用光流扭曲前一帧
-warped = warp_image(prev_frame, flow)
-
-# 融合当前帧和重投影帧
-blended = alpha * current_frame + (1 - alpha) * warped
-```
-
-**实践要点：**
-- ✅ RAFT模型很大，第一次加载慢，可以预加载
-- ✅ 光流计算耗时，考虑异步处理
-- ✅ 融合权重alpha根据重投影误差计算
-- ✅ 历史帧缓存：只保存最近5帧
-
-**关键技巧：**
-- 使用GPU加速RAFT（如果有）
-- 光流可能不准确，添加置信度判断
-- 快速运动区域减少时域权重
-
-**参考文献：**
-- [RAFT官方GitHub](https://github.com/princeton-vl/RAFT)
-- [RAFT论文](https://arxiv.org/abs/2003.12039)
-- [图像扭曲实现](https://github.com/princeton-vl/RAFT/blob/master/core/utils/utils.py)
-
-### 4.3 第三步：超分辨率重建
-
-**目标：** 使用ESRGAN对低分辨率区域进行重建
-
-**核心工作流：**
-
-1. **安装ESRGAN：**
 ```bash
-# 克隆ESRGAN
-git clone https://github.com/xinntao/ESRGAN.git
-cd ESRGAN
+# 运行完整三流流程
+python experiments/run_pipeline.py \
+    --data_path ./data/Sintel/training \
+    --num_frames 100 \
+    --output_dir ./results
 
-# 下载预训练模型
-# Real-ESRGAN效果更好，但更慢
+# 评估结果
+python experiments/evaluate.py \
+    --results_dir ./results \
+    --gt_path ./data/Sintel/training/final
 ```
 
-2. **使用ESRGAN重建：**
-```python
-from basicsr.archs.rrdbnet_arch import RRDBNet
-import torch
+### 11.3 开发顺序建议
 
-# 加载模型
-model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, 
-                num_block=23, num_grow_ch=32, scale=4)
-model.load_state_dict(torch.load('RRDB_ESRGAN_x4.pth'))
-model.eval()
+1. **Phase 1: 数据采集流**
+   - 实现Sintel数据加载
+   - 实现注视点渲染
+   - 测试单帧处理
 
-# 推理
-with torch.no_grad():
-    output = model(lr_tensor)
-```
+2. **Phase 2: 传输流**
+   - 实现图像压缩
+   - 实现带宽模拟
+   - 测试压缩和传输
 
-**实践要点：**
-- ✅ ESRGAN很慢，考虑用更轻量的模型（如EDSR）
-- ✅ 只对低分辨率区域重建，不要全图
-- ✅ 使用批处理，一次处理多块
-- ✅ 模型量化，加速推理
+3. **Phase 3: 重建流**
+   - 实现超分辨率重建
+   - 实现时域融合
+   - 测试重建质量
 
-**关键技巧：**
-- 输入图像需要归一化到0-1
-- 输出需要反归一化到0-255
-- 使用torch.no_grad()节省内存
-- 考虑使用TensorRT加速
-
-**参考文献：**
-- [ESRGAN GitHub](https://github.com/xinntao/ESRGAN)
-- [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN)（更好的选择）
-- [EDSR论文](https://arxiv.org/abs/1707.02921)（更轻量）
-
-### 4.4 第四步：混合融合
-
-**目标：** 将ROI高分辨率、重建区域、时域信息融合
-
-**核心工作流：**
-
-1. **提取不同区域：**
-```python
-# ROI区域（高分辨率，直接使用）
-roi_region = frame[roi_y1:roi_y2, roi_x1:roi_x2]
-
-# 重建区域（超分辨率后的）
-reconstructed_region = sr_model(low_res_region)
-
-# 时域增强区域
-temporal_region = temporal_reproject(prev_frame, flow)
-```
-
-2. **融合策略：**
-```python
-# 简单加权融合
-final_frame = np.zeros_like(frame)
-final_frame[roi_mask] = roi_region
-final_frame[reconstruct_mask] = 0.7 * reconstructed_region + 0.3 * temporal_region
-final_frame[edge_mask] = temporal_region
-```
-
-**实践要点：**
-- ✅ 边界区域用平滑过渡，避免硬边界
-- ✅ 融合权重可以学习，但简单加权也够用
-- ✅ 确保所有区域都被覆盖，没有空洞
-- ✅ 颜色空间转换：RGB ↔ YUV
-
-**关键技巧：**
-- 使用高斯模糊平滑边界
-- 在YUV空间融合，保持颜色一致性
-- 添加边缘检测，避免伪影
-
-### 4.5 第五步：发送重建结果回Unity
-
-**目标：** 将重建后的帧发送回Unity显示
-
-**核心步骤：**
-
-1. **编码图像：**
-```python
-# 编码为JPEG
-_, encoded = cv2.imencode('.jpg', final_frame, [cv2.IMWRITE_JPEG_QUALITY, 95])
-image_data = encoded.tobytes()
-```
-
-2. **发送数据：**
-```python
-# 发送数据长度
-data_length = len(image_data)
-conn.send(struct.pack('>I', data_length))
-
-# 发送实际数据
-conn.sendall(image_data)
-```
-
-**实践要点：**
-- ✅ 使用sendall()确保完整发送
-- ✅ 添加帧序号，Unity端检测丢帧
-- ✅ 压缩质量可以调，平衡质量和延迟
+4. **Phase 4: 集成**
+   - 三流串联运行
+   - 性能优化
+   - 质量评估
 
 ---
 
-## 5. 数据准备与训练工作流
+## 12. 参考文献
 
-### 5.1 数据收集
+1. **MPI-Sintel Dataset**
+   - Butler et al., "A naturalistic open source movie for optical flow evaluation", ECCV 2012
+   - 数据集：http://sintel.is.tue.mpg.de
 
-**目标：** 收集训练用的视频序列和视线数据
-
-**步骤：**
-
-1. **在Unity中录制视频：**
-   - 使用Unity Recorder插件（免费）
-   - 录制1920x1080，60fps的视频
-   - 录制不同场景：静态、动态、复杂纹理
-
-2. **同步记录鼠标轨迹：**
-   - 在Unity脚本中记录每帧的鼠标位置
-   - 保存为JSON或CSV格式
-   - 格式：`frame_id, timestamp, mouse_x, mouse_y`
-
-3. **数据组织：**
-```
-data/
-├── raw/
-│   ├── video_001.mp4
-│   ├── video_001_gaze.csv
-│   ├── video_002.mp4
-│   └── video_002_gaze.csv
-└── processed/
-    ├── frames/
-    └── gaze/
-```
-
-**实践要点：**
-- ✅ 至少收集10个视频，每个300帧以上
-- ✅ 鼠标移动要自然，模拟真实视线
-- ✅ 视频要有多样性：不同场景、光照、物体
-- ✅ 数据要标注：场景类型、复杂度
-
-**关键技巧：**
-- 使用Unity的Time.time记录时间戳
-- 鼠标位置归一化到0-1
-- 添加数据验证：检查时间戳连续性
-
-### 5.2 数据预处理
-
-**目标：** 将视频转为训练用的图像对
-
-**工作流：**
-
-1. **提取帧：**
-```python
-import cv2
-
-cap = cv2.VideoCapture('video_001.mp4')
-frame_id = 0
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        break
-    
-    # 保存原始帧
-    cv2.imwrite(f'frames/{frame_id:06d}.png', frame)
-    frame_id += 1
-```
-
-2. **生成多分辨率版本：**
-```python
-# 根据视线位置生成注视点版本
-foveated_frame = apply_foveation(frame, gaze_pos)
-
-# 保存低分辨率版本（模拟传输后）
-lr_frame = cv2.resize(foveated_frame, (width//4, height//4))
-cv2.imwrite(f'lr_frames/{frame_id:06d}.png', lr_frame)
-```
-
-3. **创建数据集：**
-```python
-# 配对：低分辨率 → 高分辨率
-pairs = []
-for i in range(num_frames):
-    pairs.append({
-        'lr': f'lr_frames/{i:06d}.png',
-        'hr': f'frames/{i:06d}.png',
-        'gaze': gaze_data[i]
-    })
-```
-
-**实践要点：**
-- ✅ 数据增强：翻转、旋转、亮度调整
-- ✅ 划分训练/验证/测试集：70/15/15
-- ✅ 数据归一化：像素值归一化到0-1
-- ✅ 检查数据：确保配对正确
-
-**关键技巧：**
-- 使用多进程加速帧提取
-- 保存为HDF5格式，读取更快
-- 添加数据缓存，避免重复处理
-
-### 5.3 模型训练
-
-**目标：** 训练超分辨率模型
-
-**工作流：**
-
-1. **准备训练脚本：**
-```python
-# train.py
-import torch
-from torch.utils.data import DataLoader
-from model import SuperResolutionModel
-from dataset import FoveatedDataset
-
-# 加载数据
-dataset = FoveatedDataset('data/processed')
-dataloader = DataLoader(dataset, batch_size=4, shuffle=True)
-
-# 创建模型
-model = SuperResolutionModel()
-optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
-criterion = torch.nn.MSELoss()
-
-# 训练循环
-for epoch in range(100):
-    for batch in dataloader:
-        lr, hr = batch
-        pred = model(lr)
-        loss = criterion(pred, hr)
-        
-        optimizer.zero_grad()
-        loss.backward()
-        optimizer.step()
-```
-
-2. **训练技巧：**
-   - 使用预训练模型（ESRGAN）微调
-   - 学习率调度：前50轮1e-4，后50轮1e-5
-   - 保存检查点：每10轮保存一次
-   - 使用TensorBoard监控训练
-
-**实践要点：**
-- ✅ 先用小数据集测试，确保代码能跑
-- ✅ 监控GPU使用率，确保充分利用
-- ✅ 验证集评估：每轮结束后在验证集上测试
-- ✅ 早停：验证集loss不降就停止
-
-**关键技巧：**
-- 使用混合精度训练（FP16），加速2倍
-- 梯度裁剪，避免梯度爆炸
-- 数据加载用多进程，num_workers=4
-
-**参考文献：**
-- [PyTorch训练教程](https://pytorch.org/tutorials/beginner/introyt/trainingyt.html)
-- [ESRGAN训练代码](https://github.com/xinntao/ESRGAN/blob/master/train.py)
-
----
-
-## 6. 系统集成工作流
-
-### 6.1 端到端集成步骤
-
-**目标：** 将Unity和Python端连接起来，实现完整流程
-
-**工作流：**
-
-1. **启动Python服务器：**
-```bash
-cd python
-python server.py
-# 等待Unity连接
-```
-
-2. **启动Unity：**
-   - 打开Unity项目
-   - 运行场景
-   - 自动连接到Python服务器
-
-3. **数据流验证：**
-   - Unity发送帧 → Python接收 → 打印日志
-   - Python处理 → 发送回Unity → Unity显示
-
-**实践要点：**
-- ✅ 先测试单帧，确保通信正常
-- ✅ 添加日志，追踪数据流
-- ✅ 错误处理：连接断开、数据错误
-- ✅ 性能监控：帧率、延迟、内存
-
-### 6.2 实时性优化
-
-**目标：** 确保系统能实时运行（30fps以上）
-
-**优化策略：**
-
-1. **Unity端：**
-   - 限制发送帧率：不每帧都发，30fps足够
-   - 异步发送：使用协程，不阻塞主线程
-   - 降低分辨率：测试时用960x540
-
-2. **Python端：**
-   - 模型量化：INT8量化，加速2-4倍
-   - 批处理：一次处理多帧
-   - 异步处理：接收和处理分离
-   - 缓存：历史帧缓存，避免重复计算
-
-3. **通信优化：**
-   - 压缩：JPEG质量调低（70-80）
-   - 协议：使用二进制协议，不用JSON
-   - 缓冲：使用队列，平滑处理
-
-**实践要点：**
-- ✅ 先保证功能，再优化性能
-- ✅ 性能分析：用profiler找出瓶颈
-- ✅ 逐步优化：一次改一个地方，看效果
-
-**关键技巧：**
-- Unity Profiler看CPU/GPU使用
-- Python用cProfile分析性能
-- 添加时间戳，测量延迟
-
----
-
-## 7. 调试与优化技巧
-
-### 7.1 Unity调试技巧
-
-**常用方法：**
-
-1. **可视化调试：**
-```csharp
-// 在Scene视图显示焦点位置
-void OnDrawGizmos() {
-    Gizmos.color = Color.red;
-    Gizmos.DrawSphere(focusWorldPos, 0.1f);
-}
-```
-
-2. **日志调试：**
-```csharp
-// 使用Debug.Log，但注意性能
-Debug.Log($"Focus: {focusPos}, Frame: {Time.frameCount}");
-```
-
-3. **性能分析：**
-   - Window → Analysis → Profiler
-   - 看CPU使用、DrawCall、内存
-
-**实践要点：**
-- ✅ 用Gizmos可视化，比Log直观
-- ✅ Profiler看性能瓶颈
-- ✅ 断点调试：关键逻辑加断点
-
-### 7.2 Python调试技巧
-
-**常用方法：**
-
-1. **打印调试：**
-```python
-print(f"Received frame: {frame.shape}, Focus: {focus_pos}")
-```
-
-2. **可视化中间结果：**
-```python
-cv2.imshow('input', frame)
-cv2.imshow('output', result)
-cv2.waitKey(1)
-```
-
-3. **性能分析：**
-```python
-import time
-start = time.time()
-# 你的代码
-print(f"Time: {time.time() - start:.3f}s")
-```
-
-**实践要点：**
-- ✅ 用cv2.imshow看图像，比print有用
-- ✅ 时间测量：找出慢的地方
-- ✅ 使用pdb调试：`import pdb; pdb.set_trace()`
-
-### 7.3 常见问题排查
-
-**问题1：Unity发送数据，Python收不到**
-- 检查端口号是否一致
-- 检查防火墙是否阻止
-- 检查Socket是否正常连接
-- 添加日志，看数据是否发送
-
-**问题2：Python处理太慢**
-- 检查是否用GPU
-- 检查模型是否量化
-- 检查图像分辨率是否太大
-- 使用profiler找出瓶颈
-
-**问题3：重建质量不好**
-- 检查模型是否加载正确
-- 检查输入数据是否归一化
-- 检查训练数据是否足够
-- 尝试不同的模型
-
-**问题4：内存泄漏**
-- Unity：RenderTexture要Release()
-- Python：及时释放Tensor
-- 检查是否有循环引用
-
----
-
-## 8. 常见问题与解决方案
-
-### 8.1 Unity相关问题
-
-**Q: CommandBuffer不生效？**
-- A: 确保在正确的时机执行（BeforeRenderQueue）
-- A: 检查RenderTexture格式是否正确
-- A: 确保材质和Shader正确
-
-**Q: 多分辨率渲染有边界伪影？**
-- A: 使用平滑过渡函数
-- A: 在Shader中做平滑混合
-- A: 增加过渡区域宽度
-
-**Q: Socket连接失败？**
-- A: 检查Python服务器是否启动
-- A: 检查端口是否被占用
-- A: 检查防火墙设置
-
-### 8.2 Python相关问题
-
-**Q: PyTorch模型加载慢？**
-- A: 预加载模型，不要每次重新加载
-- A: 使用torch.jit.script编译模型
-- A: 模型放到GPU，避免CPU-GPU传输
-
-**Q: RAFT光流估计太慢？**
-- A: 降低输入分辨率
-- A: 使用更轻量的光流模型
-- A: 每N帧计算一次，中间帧复用
-
-**Q: ESRGAN推理太慢？**
-- A: 使用更轻量的模型（EDSR）
-- A: 模型量化（INT8）
-- A: 只对需要的区域重建
-
-### 8.3 系统集成问题
-
-**Q: 端到端延迟太高？**
-- A: 减少发送频率
-- A: 降低图像分辨率
-- A: 使用异步处理
-- A: 优化网络传输
-
-**Q: 内存占用太高？**
-- A: 及时释放不需要的数据
-- A: 限制历史帧缓存数量
-- A: 使用生成器，不要一次性加载所有数据
-
-**Q: 重建质量不稳定？**
-- A: 检查输入数据质量
-- A: 添加数据验证
-- A: 使用更稳定的模型
-
----
-
-## 9. 完整工作流总结
-
-### 9.1 开发顺序（按优先级）
-
-**Phase 1: 基础功能（Week 1-2）**
-1. Unity场景搭建 ✅
-2. 鼠标焦点检测 ✅
-3. 单分辨率渲染 ✅
-4. Unity-Python通信 ✅
-
-**Phase 2: 核心功能（Week 3-4）**
-5. 多分辨率渲染 ✅
-6. Python接收数据 ✅
-7. 简单超分辨率（先用双三次） ✅
-8. 发送结果回Unity ✅
-
-**Phase 3: 深度学习（Week 5-6）**
-9. 数据收集 ✅
-10. 模型训练 ✅
-11. 集成ESRGAN ✅
-12. 集成RAFT ✅
-
-**Phase 4: 优化（Week 7-8）**
-13. 时域重投影 ✅
-14. 混合融合 ✅
-15. 性能优化 ✅
-16. 调试和修复 ✅
-
-### 9.2 关键检查点
-
-**每个阶段完成后检查：**
-- [ ] 功能是否实现
-- [ ] 是否能正常运行
-- [ ] 性能是否可接受
-- [ ] 代码是否可维护
-
-**不要：**
-- ❌ 一开始就做完美
-- ❌ 同时做多个功能
-- ❌ 忽略基础功能
-- ❌ 不测试就继续
-
-**要：**
-- ✅ 先实现，再优化
-- ✅ 一个功能一个功能做
-- ✅ 每个功能都测试
-- ✅ 及时提交代码
-
----
-
-## 10. 参考文献与资源
-
-### 10.1 核心论文
-
-1. **ESRGAN: Enhanced Super-Resolution Generative Adversarial Networks**
-   - 论文：https://arxiv.org/abs/1809.00219
+2. **ESRGAN**
+   - Wang et al., "ESRGAN: Enhanced Super-Resolution Generative Adversarial Networks", ECCV 2018
    - 代码：https://github.com/xinntao/ESRGAN
-   - **要点**：超分辨率模型，效果好，有预训练模型
 
-2. **RAFT: Recurrent All-Pairs Field Transforms for Optical Flow**
-   - 论文：https://arxiv.org/abs/2003.12039
+3. **RAFT**
+   - Teed & Deng, "RAFT: Recurrent All-Pairs Field Transforms for Optical Flow", ECCV 2020
    - 代码：https://github.com/princeton-vl/RAFT
-   - **要点**：光流估计SOTA，可直接用
 
-3. **EDSR: Enhanced Deep Residual Networks for Single Image Super-Resolution**
-   - 论文：https://arxiv.org/abs/1707.02921
-   - 代码：https://github.com/sanghyun-son/EDSR-PyTorch
-   - **要点**：更轻量的超分辨率模型
-
-### 10.2 Unity资源
-
-1. **Unity官方文档**
-   - CommandBuffer：https://docs.unity3d.com/Manual/GraphicsCommandBuffers.html
-   - RenderTexture：https://docs.unity3d.com/ScriptReference/RenderTexture.html
-   - URP：https://docs.unity3d.com/Packages/com.unity.render-pipelines.universal@latest
-
-2. **Unity教程**
-   - 自定义渲染管线：https://catlikecoding.com/unity/tutorials/
-   - Shader教程：https://docs.unity3d.com/Manual/Shaders.html
-
-### 10.3 Python资源
-
-1. **PyTorch教程**
-   - 官方教程：https://pytorch.org/tutorials/
-   - 训练示例：https://github.com/pytorch/examples
-
-2. **图像处理**
-   - OpenCV教程：https://docs.opencv.org/
-   - PIL/Pillow：https://pillow.readthedocs.io/
-
-### 10.4 实用工具
-
-1. **性能分析**
-   - Unity Profiler：内置工具
-   - PyTorch Profiler：`torch.profiler`
-   - Python cProfile：内置模块
-
-2. **可视化**
-   - TensorBoard：训练监控
-   - Matplotlib：图像可视化
-   - Unity Gizmos：场景可视化
+4. **Foveated Rendering**
+   - Patney et al., "Towards Foveated Rendering for Gaze-Tracked Virtual Reality", SIGGRAPH 2016
 
 ---
 
-## 11. 快速参考清单
-
-### 11.1 Unity端检查清单
-
-- [ ] Unity 2021.3 LTS已安装
-- [ ] 项目使用URP或Built-in管线
-- [ ] 场景可以正常渲染
-- [ ] 鼠标位置可以获取
-- [ ] 焦点位置正确计算
-- [ ] RenderTexture创建成功
-- [ ] CommandBuffer可以执行
-- [ ] 多分辨率渲染工作
-- [ ] Socket可以连接Python
-- [ ] 帧数据可以发送
-
-### 11.2 Python端检查清单
-
-- [ ] Python 3.8环境已创建
-- [ ] PyTorch已安装并可用
-- [ ] OpenCV已安装
-- [ ] Socket服务器可以启动
-- [ ] 可以接收Unity数据
-- [ ] 图像可以解码
-- [ ] RAFT模型可以加载
-- [ ] 光流可以计算
-- [ ] ESRGAN模型可以加载
-- [ ] 超分辨率可以运行
-- [ ] 结果可以发送回Unity
-
-### 11.3 系统集成检查清单
-
-- [ ] Unity和Python可以通信
-- [ ] 数据流完整：发送→接收→处理→返回
-- [ ] 帧率可接受（>30fps）
-- [ ] 延迟可接受（<100ms）
-- [ ] 内存使用正常
-- [ ] 没有明显bug
-- [ ] 重建质量可接受
+**最后更新**：2024  
+**版本**：v2.0 三流架构版
 
 ---
 
-**最后更新：** 2024  
-**版本：** v3.0 完全实战版
+*本蓝图专注于基于Sintel数据集的三流架构实现。代码实现请参考`src/`目录下的具体文件。*
 
----
 
-*这份指南专注于"怎么做"，每个步骤都有明确的实践要点和技巧。按照这个工作流，你可以从零开始构建完整的系统。遇到问题，先看第8章常见问题，再看参考文献。*
+
+
+
