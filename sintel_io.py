@@ -17,7 +17,7 @@ def read_flow(filename):
         
         data = np.fromfile(f, np.float32, count=2*w*h)
         # Reshape data into 3D array (2, H, W) -> 转置为 (H, W, 2)
-        flow = np.resize(data, (h, w, 2))
+        flow = np.reshape(data, (h, w, 2))
         return flow
 
 def read_depth(filename):
