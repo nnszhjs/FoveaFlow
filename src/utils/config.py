@@ -1,0 +1,48 @@
+"""
+配置文件：统一管理三个流的配置参数
+"""
+
+# 数据采集流配置
+DATA_ACQUISITION = {
+    'data_path': './data/Sintel/training',
+    'gaze_mode': 'random',  # 'random', 'fixed', 'trajectory'
+    'gaze_trajectory_file': None,  # 如果使用trajectory模式，指定文件路径
+    'roi_radius': 0.15,  # ROI区域半径（归一化）
+    'mid_radius': 0.4,   # 中间区域半径（归一化）
+    'roi_scale': 1.0,    # ROI区域分辨率缩放
+    'mid_scale': 0.5,    # 中间区域分辨率缩放
+    'edge_scale': 0.25,  # 边缘区域分辨率缩放
+    'boundary_smooth': True,  # 是否使用边界平滑
+}
+
+# 传输流配置
+TRANSMISSION = {
+    'bandwidth_mbps': 10,  # 带宽（Mbps）
+    'compression_quality_roi': 95,  # ROI区域压缩质量
+    'compression_quality_mid': 80,  # 中间区域压缩质量
+    'compression_quality_edge': 60,  # 边缘区域压缩质量
+    'queue_size': 10,  # 队列大小
+    'packet_loss_rate': 0.0,  # 丢包率（0.0-1.0）
+    'jitter': 0.1,  # 传输时间抖动（±10%）
+}
+
+# 重建流配置
+RECONSTRUCTION = {
+    'sr_model_path': './checkpoints/esrgan/RRDB_ESRGAN_x4.pth',
+    'flow_model_path': './checkpoints/raft/raft-things.pth',
+    'cache_size': 5,  # 历史帧缓存大小
+    'fusion_alpha': 0.7,  # 时域融合权重
+    'use_gpu': True,  # 是否使用GPU
+    'batch_size': 4,  # 批处理大小
+}
+
+# 系统配置
+SYSTEM = {
+    'num_workers': 1,  # 工作线程数
+    'log_level': 'INFO',  # 日志级别
+    'output_dir': './results',  # 输出目录
+    'save_intermediate': False,  # 是否保存中间结果
+}
+
+
+

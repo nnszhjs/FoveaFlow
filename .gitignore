@@ -1,0 +1,14 @@
+data/
+MPI-Sintel-complete.zip
+.venv/
+__pycache__/
+checkpoints/
+results/
+logs/
+.DS_Store
+.vscode/
+.idea/
+.pytest_cache/
+.coverage
+.coverage.*
+.coverage.*.*
